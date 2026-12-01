@@ -2464,10 +2464,16 @@ CONFIG_KSU_SUSFS_SUS_MAP=y
 EOF
 } >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
 
+# lcs: upstream pins this to n. We pin it to y: the SUSFS GKI patch already
+# guards kallsyms.c s_show() with it, and /proc/kallsyms was still listing
+# ksu/susfs/zygisk symbol NAMES (addresses are 0 via kptr_restrict, names
+# were not), which is what root detectors grep for. Only the /proc printer
+# changes; kallsyms_lookup_name() -- what ksud resolves hooks with -- is
+# untouched. Asserted after olddefconfig in the action.
 sed -i '/^CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=/d' \
   "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" || true
 
-echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=n" \
+echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" \
   >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
 
 # SUSFS uname spoofing — opt-in via OP_SPOOF_UNAME (workflow input 'spoof_uname',

@@ -1221,12 +1221,6 @@ runs:
         {
           printf '%s\n' 'CONFIG_KSU=y'
           printf '%s\n' 'CONFIG_KPM=n'
-          # lcs: hide ksu/susfs symbol NAMES from /proc/kallsyms. The SUSFS GKI patch
-          # already guards kallsyms.c s_show() with this symbol; addresses read as 0
-          # (kptr_restrict) but the names were still listed, which is what root
-          # detectors grep for. Only the /proc printer changes; kallsyms_lookup_name()
-          # (what ksud resolves hooks with) is untouched. Asserted after olddefconfig.
-          printf '%s\n' 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
         } >> "$DEFCONFIG"
 
         echo "SUKISU" >> "${ARTIFACTS_FOLDER}/${OP_MODEL}_${OP_OS_VERSION}.txt"
