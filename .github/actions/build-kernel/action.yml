@@ -1221,6 +1221,12 @@ runs:
         {
           printf '%s\n' 'CONFIG_KSU=y'
           printf '%s\n' 'CONFIG_KPM=n'
+          # lcs: hide ksu/susfs symbol NAMES from /proc/kallsyms. The SUSFS GKI patch
+          # already guards kallsyms.c s_show() with this symbol; addresses read as 0
+          # (kptr_restrict) but the names were still listed, which is what root
+          # detectors grep for. Only the /proc printer changes; kallsyms_lookup_name()
+          # (what ksud resolves hooks with) is untouched. Asserted after olddefconfig.
+          printf '%s\n' 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
         } >> "$DEFCONFIG"
 
         echo "SUKISU" >> "${ARTIFACTS_FOLDER}/${OP_MODEL}_${OP_OS_VERSION}.txt"
@@ -1283,6 +1289,30 @@ runs:
           bash "$BOUTEILLE_KERNEL_PATCHES_FOLDER/scripts/apply_nomount_stack.sh" verify
         fi
         echo "::endgroup::"
+
+    # lcs: report anonymous executable mappings (ART jit-cache, OPLUS zygote
+    # preloads, real injections alike) with a "----" permission column in
+    # /proc/*/maps, so maps scanners do not count them as executable code.
+    # Duck Detector's Memory card flagged two OPLUS-preloaded segments present
+    # in 93/93 processes on the OP11; this makes that card stop firing without
+    # touching the VMA. Runs AFTER Apply SUSFS because its context lines are the
+    # post-SUSFS shape of show_map_vma(). fuzz=0 on purpose: a hunk that lands
+    # at an offset can put the guard in the wrong function, so refuse instead.
+    - name: Apply maps anon-exec cloak
+      if: ${{ env.SUSFS_ON == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        P="$GITHUB_WORKSPACE/configs/xx_maps_anon_exec.patch"
+        [ -f "$P" ] || { echo "::error::$P is missing from the repo"; exit 1; }
+        cd "$COMMON_KERNEL_FOLDER"
+        if ! patch -p1 --forward --fuzz=0 < "$P"; then
+          echo "::error::xx_maps_anon_exec.patch did not apply cleanly (SUSFS moved show_map_vma()?)"
+          exit 1
+        fi
+        grep -q 'Anonymous executable mapping' fs/proc/task_mmu.c \
+          || { echo "::error::cloak marker not found in fs/proc/task_mmu.c after patch"; exit 1; }
+        echo "✅ maps anon-exec cloak applied"
 
     # seqno and postsusfs settle the deferrals the NoMount steps record, and both
     # live inside "Apply SUSFS" -- so with susfs_ref empty they never ran and
@@ -2658,7 +2688,7 @@ runs:
             || { echo "::error::${sym} must remain enabled for the Android app sandbox"; exit 1; }
         done
 
-        for sym in CONFIG_KSU; do
+        for sym in CONFIG_KSU CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS; do
           grep -q "^${sym}=y" "$OUT/.config" \
             || { echo "::error::${sym} was dropped by olddefconfig (not defined by the KSU source?)"; exit 1; }
         done

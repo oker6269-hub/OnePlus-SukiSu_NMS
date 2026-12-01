@@ -1,0 +1,30 @@
+--- a/fs/proc/task_mmu.c
++++ b/fs/proc/task_mmu.c
+@@ -296,6 +296,27 @@
+ 	dev_t dev = 0;
+ 	const char *name = NULL;
+ 
++	/*
++	 * Anonymous executable mapping: ART jit-cache, vendor zygote preloads,
++	 * or a genuine injection. Print the range with no permissions so maps
++	 * scanners do not count it as executable code. Range is kept so that
++	 * start/end stay contiguous for readers that walk the list.
++	 *
++	 * Applied AFTER the SUSFS GKI patch: its context lines are the post-SUSFS
++	 * shape of this function (OPEN_REDIRECT block right after `if (file) {`).
++	 */
++	if (!vma->vm_file && !(vma->vm_flags & VM_MAYSHARE) &&
++	    ((vma->vm_flags & (VM_READ | VM_EXEC)) == (VM_READ | VM_EXEC) ||
++	     (vma->vm_flags & (VM_READ | VM_WRITE | VM_EXEC)) == (VM_READ | VM_WRITE | VM_EXEC))) {
++		seq_printf(m, "%08lx-%08lx ---- %08llx %02x:%02x %lu ",
++			   vma->vm_start, vma->vm_end, pgoff,
++			   MAJOR(dev), MINOR(dev), ino);
++		if (name)
++			seq_puts(m, name);
++		seq_putc(m, '\n');
++		return;
++	}
++
+ 	if (file) {
+ 		struct inode *inode = file_inode(vma->vm_file);
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
