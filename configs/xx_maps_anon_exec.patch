@@ -1,6 +1,6 @@
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
-@@ -296,6 +296,27 @@
+@@ -296,6 +296,31 @@
  	dev_t dev = 0;
  	const char *name = NULL;
  
@@ -10,10 +10,14 @@
 +	 * scanners do not count it as executable code. Range is kept so that
 +	 * start/end stay contiguous for readers that walk the list.
 +	 *
++	 * vm_ops == NULL keeps [vdso]/[vvar] out: they are anonymous and executable
++	 * but carry special_mapping_vmops, and Duck 1149 SIGSEGVs in its own maps
++	 * parser when the vdso line loses its permissions (it counts vdso mappings).
++	 *
 +	 * Applied AFTER the SUSFS GKI patch: its context lines are the post-SUSFS
 +	 * shape of this function (OPEN_REDIRECT block right after `if (file) {`).
 +	 */
-+	if (!vma->vm_file && !(vma->vm_flags & VM_MAYSHARE) &&
++	if (!vma->vm_file && !vma->vm_ops && !(vma->vm_flags & VM_MAYSHARE) &&
 +	    ((vma->vm_flags & (VM_READ | VM_EXEC)) == (VM_READ | VM_EXEC) ||
 +	     (vma->vm_flags & (VM_READ | VM_WRITE | VM_EXEC)) == (VM_READ | VM_WRITE | VM_EXEC))) {
 +		seq_printf(m, "%08lx-%08lx ---- %08llx %02x:%02x %lu ",
