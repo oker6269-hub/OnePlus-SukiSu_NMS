@@ -86,6 +86,11 @@ inputs:
     required: false
     type: string
     default: config
+  lcs_hide_ksu_symbols:
+    description: 'lcs: also enable CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS so /proc/kallsyms stops listing ksu/susfs symbol names. Default false (the first kernel with it on panicked on OP11 before first boot; validate the maps-only build first).'
+    required: false
+    type: string
+    default: 'false'
   github_token:
     description: 'GitHub Token'
     required: true
@@ -1262,6 +1267,8 @@ runs:
     - name: Apply SUSFS
       if: ${{ env.SUSFS_ON == 'true' }}
       shell: bash
+      env:
+        LCS_HIDE_KSU_SYMBOLS: ${{ inputs.lcs_hide_ksu_symbols || 'false' }}
       run: |
         set -euo pipefail
         echo "::group::Apply SUSFS"
@@ -2682,10 +2689,17 @@ runs:
             || { echo "::error::${sym} must remain enabled for the Android app sandbox"; exit 1; }
         done
 
-        for sym in CONFIG_KSU CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS; do
+        for sym in CONFIG_KSU; do
           grep -q "^${sym}=y" "$OUT/.config" \
             || { echo "::error::${sym} was dropped by olddefconfig (not defined by the KSU source?)"; exit 1; }
         done
+
+        # lcs: the symbol-hide pin is opt-in (LCS_HIDE_KSU_SYMBOLS); when it is on,
+        # olddefconfig must keep it or the cloak silently does not exist.
+        if [ "${LCS_HIDE_KSU_SYMBOLS:-false}" = "true" ]; then
+          grep -q '^CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y$' "$OUT/.config" \
+            || { echo "::error::CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS was dropped by olddefconfig"; exit 1; }
+        fi
 
         case "${KERNEL_VER}" in
           6.12|6.6|6.1|5.15|5.10)

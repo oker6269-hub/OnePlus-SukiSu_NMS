@@ -2464,17 +2464,22 @@ CONFIG_KSU_SUSFS_SUS_MAP=y
 EOF
 } >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
 
-# lcs: upstream pins this to n. We pin it to y: the SUSFS GKI patch already
-# guards kallsyms.c s_show() with it, and /proc/kallsyms was still listing
-# ksu/susfs/zygisk symbol NAMES (addresses are 0 via kptr_restrict, names
-# were not), which is what root detectors grep for. Only the /proc printer
-# changes; kallsyms_lookup_name() -- what ksud resolves hooks with -- is
-# untouched. Asserted after olddefconfig in the action.
+# lcs: opt-in symbol-name hiding, same shape as SPOOF_UNAME below. The SUSFS GKI
+# patch guards kallsyms.c s_show() with this symbol; with it on, /proc/kallsyms stops
+# listing ksu_/susfs_/kernelsu... NAMES (addresses are already 0 via kptr_restrict).
+# Only the /proc printer changes. Default off because the first kernel built with
+# it on panicked on the OP11 before first boot; the maps-only build (this off)
+# is the one to validate first. Workflow input: lcs_hide_ksu_symbols.
 sed -i '/^CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=/d' \
   "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" || true
-
-echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" \
-  >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+if [ "${LCS_HIDE_KSU_SYMBOLS:-false}" = "true" ]; then
+  echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" \
+    >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+  echo "SUSFS: HIDE_KSU_SUSFS_SYMBOLS enabled (LCS_HIDE_KSU_SYMBOLS=true)"
+else
+  echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=n" \
+    >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+fi
 
 # SUSFS uname spoofing — opt-in via OP_SPOOF_UNAME (workflow input 'spoof_uname',
 # default off, since some apps read uname). Written explicitly so the value is

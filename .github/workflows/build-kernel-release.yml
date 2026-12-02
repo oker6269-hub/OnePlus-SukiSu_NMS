@@ -121,6 +121,11 @@ on:
         type: choice
         options: [config, 'on', 'off']
         default: config
+      lcs_hide_ksu_symbols:
+        description: 'lcs: also hide ksu/susfs symbol NAMES from /proc/kallsyms (CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y). Default false — the first kernel with it on panicked on OP11 before first boot; validate the maps-only build first, then try this.'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   set-op-model:
@@ -710,6 +715,7 @@ jobs:
           nomount_ref: ${{ inputs.nomount_ref }}
           patches_ref: ${{ inputs.patches_ref }}
           spoof_config_gz: ${{ inputs.spoof_config_gz || 'config' }}
+          lcs_hide_ksu_symbols: ${{ inputs.lcs_hide_ksu_symbols || 'false' }}
           clean: ${{ inputs.clean_build }}
           debug: ${{ inputs.debug }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
