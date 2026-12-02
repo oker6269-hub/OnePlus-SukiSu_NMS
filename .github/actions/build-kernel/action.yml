@@ -1233,6 +1233,28 @@ runs:
         echo "✅ SukiSU added (commit: ${KSU_COMMIT_SHA:0:8})"
         echo "::endgroup::"
 
+    - name: Pin the manager signature the kernel accepts
+      if: ${{ inputs.ksu_type == 'SUKISU' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Pin manager signature"
+        KB="$KERNEL_PLATFORM_FOLDER/KernelSU/kernel/Kbuild"
+        test -f "$KB" || { echo "::error::Kbuild not found at $KB"; exit 1; }
+        echo "before:"; grep -nE "^KSU_EXPECTED_(SIZE|HASH)" "$KB" || true
+        # manager/apk_sign.c -> is_manager_apk() -> check_v2_signature(path, EXPECTED_SIZE,
+        # EXPECTED_HASH). The kernel only crowns a manager whose signing certificate
+        # matches these two build-time constants, so with the upstream defaults only the
+        # official SukiSU APK is accepted: a self-built one is refused with "Created
+        # process is not a shell" as soon as the official APK is gone. Pin them to the
+        # certificate of the manager we build ourselves.
+        sed -i -E 's|^KSU_EXPECTED_SIZE[[:space:]]*\?=.*|KSU_EXPECTED_SIZE ?= 1408|' "$KB"
+        sed -i -E 's|^KSU_EXPECTED_HASH[[:space:]]*\?=.*|KSU_EXPECTED_HASH ?= 852f2a3371554a0ce92e0f2d0161bc30cc58e7f399d6dedf33d83007202bd27e|' "$KB"
+        echo "after:"; grep -nE "^KSU_EXPECTED_(SIZE|HASH)" "$KB"
+        grep -qE "^KSU_EXPECTED_SIZE[[:space:]]*\?=[[:space:]]*1408$" "$KB" || { echo "::error::size not applied"; exit 1; }
+        grep -qE "^KSU_EXPECTED_HASH[[:space:]]*\?=[[:space:]]*852f2a33" "$KB" || { echo "::error::hash not applied"; exit 1; }
+        echo "::endgroup::"
+
     - name: Apply NoMount (hookless) Patch
       if: ${{ env.OP_NMS == 'true' }}
       shell: bash
