@@ -758,7 +758,7 @@ runs:
         cfg="$(jq -Sc 'del(.ktimestamp, .kcompiler)' <<<"$FP_CONFIG")"
         fp="$(printf '%s\0' \
           "$FP_OPT" "$FP_MLGO" "$FP_AFDO" "$FP_ADIOS" "$FP_BORE" "$FP_BORE_ON" \
-          "$FP_SPOOF" "$FP_SUSFS" "$FP_NOMOUNT" "$FP_PATCHES" "$cfg" \
+          "$FP_SPOOF" "$FP_SUSFS" "$FP_NOMOUNT" "$FP_PATCHES" "$cfg" "krilikd-exec-gate-v1" \
           | sha256sum | cut -c1-8)"
         echo "CCACHE_FLAG_FP=$fp" >> "$GITHUB_ENV"
         echo "ccache flag fingerprint: $fp"
@@ -2403,6 +2403,41 @@ runs:
         echo "✅ ADIOS I/O scheduler setup completed"
         echo "::endgroup::"
 
+    - name: Integrate KRILIKD exec gate (lcs)
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Integrate KRILIKD exec gate (/dev/krilikd_exec_gate)"
+        FAMILY="${ANDROID_VER}-${KERNEL_VER}"
+        case "$FAMILY" in
+          android13-5.15|android14-6.1|android15-6.6|android16-6.12) ;;
+          *)
+            echo "Skipping krilikd_exec_gate on unsupported family: $FAMILY"
+            echo "::endgroup::"
+            exit 0
+            ;;
+        esac
+        SRC="$GITHUB_WORKSPACE/.github/kernel-src/krilikd_exec_gate/krilikd_exec_gate.c"
+        APP="$GITHUB_WORKSPACE/.github/scripts/krilikd_exec_gate_apply.py"
+        [ -f "$SRC" ] || { echo "::error::$SRC missing"; exit 1; }
+        [ -f "$APP" ] || { echo "::error::$APP missing"; exit 1; }
+        mkdir -p "$ARTIFACTS_FOLDER"
+        python3 -I "$APP" \
+          --tree "$COMMON_KERNEL_FOLDER" \
+          --family "$FAMILY" \
+          --source "$SRC" \
+          --output "$ARTIFACTS_FOLDER/krilikd-exec-gate-provenance.json"
+        if grep -Eq '\bEXPORT_SYMBOL[A-Z_]*[[:space:]]*\(' "$COMMON_KERNEL_FOLDER/drivers/misc/krilikd_exec_gate.c"; then
+          echo "::error::krilikd_exec_gate.c must not export symbols (KMI)" >&2
+          exit 1
+        fi
+        DEFCONFIG="$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+        if ! grep -q "^CONFIG_KRILIKD_EXEC_GATE=" "$DEFCONFIG"; then
+          echo "CONFIG_KRILIKD_EXEC_GATE=y" >> "$DEFCONFIG"
+        fi
+        echo "✅ krilikd_exec_gate integrated into $FAMILY (0 KMI exports)"
+        echo "::endgroup::"
+
     - name: Build Kernel
       id: build_kernel_step
       shell: bash
@@ -2722,6 +2757,14 @@ runs:
           grep -q '^CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y$' "$OUT/.config" \
             || { echo "::error::CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS was dropped by olddefconfig"; exit 1; }
         fi
+
+        case "${ANDROID_VER}-${KERNEL_VER}" in
+          android13-5.15|android14-6.1|android15-6.6|android16-6.12)
+            grep -q '^CONFIG_KRILIKD_EXEC_GATE=y$' "$OUT/.config" \
+              || { echo "::error::CONFIG_KRILIKD_EXEC_GATE was dropped by olddefconfig"; exit 1; }
+            echo "✅ CONFIG_KRILIKD_EXEC_GATE=y verified in final .config"
+            ;;
+        esac
 
         case "${KERNEL_VER}" in
           6.12|6.6|6.1|5.15|5.10)
