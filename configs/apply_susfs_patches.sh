@@ -110,6 +110,8 @@ fix_sukisu_init_c() {
   # go with it or they are implicit declarations.
   sed -i '/ksu_lsm_hook_init[[:space:]]*();/d' "$target" || true
   sed -i '/ksu_lsm_hook_exit[[:space:]]*();/d' "$target" || true
+  # Defined in hook/syscall_event_bridge.c, which SUSFS stops compiling.
+  sed -i '/^[[:space:]]*ksu_stop_ksud_execve_hook();$/d' "$target" || true
 
   sed -i \
 -e 's/\bksu_syscall_hook_manager_init[[:space:]]*(/ksu_syscall_hook_init(/g' \
@@ -364,6 +366,27 @@ body = body[:-1] + "\n    return 0;\n}\n"
 path.write_text(text[:m.start()] + body + text[end:])
 print("ksu_handle_execveat_ksud() converted to the hooked signature")
 KSUDPY
+
+  # The 2026-12-08 SUSFS sync also rewrites upstream's volume-up block, which SukiSU lacks,
+  # so the input-handler hunk rejects and leaves a call to the ksu_stop_input_hook_runtime()
+  # it deletes. Do what the hunk does: return early once the count is enough;
+  # ksu_is_safe_mode() disables the hook later. No-op once the hunk applies.
+  python3 - "$target" <<'INPUTPY'
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1]); s = p.read_text()
+pat = re.compile(r'^([ \t]*)(\w+_pressed_count)[ \t]*\+=[ \t]*1;\n'
+                 r'[ \t]*if[ \t]*\((is_\w+_enough)\(\2\)\)[ \t]*\{\n'
+                 r'[ \t]*ksu_stop_input_hook_runtime\(\);\n[ \t]*\}\n', re.M)
+s, n = pat.subn(lambda m: f"{m[1]}if ({m[3]}({m[2]}))\n{m[1]}    return 0;\n{m[1]}{m[2]} += 1;\n", s)
+if n:
+    p.write_text(s)
+    print(f"input handler: {n} ksu_stop_input_hook_runtime() call(s) turned into an early return")
+INPUTPY
+  if grep -nE 'ksu_stop_input_hook_runtime[[:space:]]*\(\);' "$target"; then
+    echo "::error::ksu_stop_input_hook_runtime() is still called in $target"
+    exit 1
+  fi
 
   if ! grep -q 'ksu_no_custom_rc' "$target"; then
 echo "ℹ️ ksu_no_custom_rc not referenced in $target"
