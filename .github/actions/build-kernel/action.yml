@@ -1075,17 +1075,24 @@ runs:
         SETUP_REF="${KSU_INPUT:-main}"
 
         echo "Downloading SukiSU setup script from $SETUP_REF..."
+        GH_SUKISU_REPO="https://github.com/SukiSU-Ultra/SukiSU-Ultra"
         if ! curl --fail --location --proto '=https' --tlsv1.2 -LSs \
-          --retry 5 --retry-delay 5 --retry-all-errors \
+          --retry 2 --retry-delay 2 --retry-all-errors \
           "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/${SETUP_REF}/kernel/setup.sh" \
           -o "$SUKISU_SETUP_SCRIPT"; then
-          echo "::warning::setup.sh not available at $SETUP_REF, falling back to main"
+          echo "::warning::zako setup.sh failed at $SETUP_REF, trying GitHub mirror ($SETUP_REF)..."
           if ! curl --fail --location --proto '=https' --tlsv1.2 -LSs \
-            --retry 5 --retry-delay 5 --retry-all-errors \
-            "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/main/kernel/setup.sh" \
+            --retry 3 --retry-delay 3 --retry-all-errors \
+            "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/${SETUP_REF}/kernel/setup.sh" \
             -o "$SUKISU_SETUP_SCRIPT"; then
-            echo "::error::Failed to download SukiSU setup.sh after retries"
-            exit 1
+            echo "::warning::GitHub setup.sh failed at $SETUP_REF, falling back to main..."
+            if ! curl --fail --location --proto '=https' --tlsv1.2 -LSs \
+              --retry 3 --retry-delay 3 --retry-all-errors \
+              "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" \
+              -o "$SUKISU_SETUP_SCRIPT"; then
+              echo "::error::Failed to download SukiSU setup.sh after retries"
+              exit 1
+            fi
           fi
         fi
 
@@ -1107,18 +1114,30 @@ runs:
         else
           echo "Using SukiSU branch/hash: $KSU_INPUT"
         fi
-        # setup.sh clones from SukiSU's own Gitea, which resets connections when many jobs clone at
-        # once; the clone dies before setup.sh links or edits anything, so a clean rerun is safe.
-        # Clone blobless first (16 MB instead of 69): setup.sh skips its own clone when KernelSU
-        # exists, and Kbuild only reads commits and tags, so the build count is unchanged.
+        # setup.sh clones from SukiSU's own Gitea, which resets connections or returns 500;
+        # fall back to the GitHub mirror when zako clone fails, and fetch the exact SHA if pinned.
         KSU_REPO="$(grep -oE 'git clone https://[^ ]+' "$SUKISU_SETUP_SCRIPT" | head -n1 | cut -d' ' -f3 || true)"
         export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
         for attempt in 1 2 3; do
           rm -rf "$KERNEL_PLATFORM_FOLDER/KernelSU"
-          if [ -n "$KSU_REPO" ] && ! git clone --filter=blob:none "$KSU_REPO" "$KERNEL_PLATFORM_FOLDER/KernelSU"; then
-            rm -rf "$KERNEL_PLATFORM_FOLDER/KernelSU"
+          CLONED=false
+          if [ -n "$KSU_REPO" ] && git clone --filter=blob:none "$KSU_REPO" "$KERNEL_PLATFORM_FOLDER/KernelSU"; then
+            CLONED=true
           else
+            echo "::warning::Primary clone ($KSU_REPO) failed; falling back to GitHub mirror ($GH_SUKISU_REPO)"
+            rm -rf "$KERNEL_PLATFORM_FOLDER/KernelSU"
+            if git clone --filter=blob:none "$GH_SUKISU_REPO" "$KERNEL_PLATFORM_FOLDER/KernelSU"; then
+              CLONED=true
+              if [ -n "$KSU_INPUT" ]; then
+                git -C "$KERNEL_PLATFORM_FOLDER/KernelSU" fetch --filter=blob:none origin "$KSU_INPUT" || true
+              fi
+            fi
+          fi
+          if [ "$CLONED" = true ]; then
             bash "$SUKISU_SETUP_SCRIPT" ${KSU_INPUT:+"$KSU_INPUT"} || true
+            if [ -d "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel" ]; then
+              git -C "$KERNEL_PLATFORM_FOLDER/KernelSU" branch -f main HEAD 2>/dev/null || true
+            fi
           fi
           [ -d "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel" ] && break
           if [ "$attempt" -lt 3 ]; then
