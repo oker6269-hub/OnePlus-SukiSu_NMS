@@ -758,7 +758,7 @@ runs:
         cfg="$(jq -Sc 'del(.ktimestamp, .kcompiler)' <<<"$FP_CONFIG")"
         fp="$(printf '%s\0' \
           "$FP_OPT" "$FP_MLGO" "$FP_AFDO" "$FP_ADIOS" "$FP_BORE" "$FP_BORE_ON" \
-          "$FP_SPOOF" "$FP_SUSFS" "$FP_NOMOUNT" "$FP_PATCHES" "$cfg" "krilikd-exec-gate-v1" \
+          "$FP_SPOOF" "$FP_SUSFS" "$FP_NOMOUNT" "$FP_PATCHES" "$cfg" "krilikd-exec-gate-v1+oplus-sdp-900ma-v1" \
           | sha256sum | cut -c1-8)"
         echo "CCACHE_FLAG_FP=$fp" >> "$GITHUB_ENV"
         echo "ccache flag fingerprint: $fp"
@@ -2438,6 +2438,48 @@ runs:
         echo "✅ krilikd_exec_gate integrated into $FAMILY (0 KMI exports)"
         echo "::endgroup::"
 
+    - name: Integrate OPLUS SDP 900mA (lcs)
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Integrate OPLUS SDP 900mA (USB data port 500 -> 900 mA, stealth)"
+        SRC="$GITHUB_WORKSPACE/.github/kernel-src/oplus_sdp_900ma/oplus_sdp_900ma.c"
+        [ -f "$SRC" ] || { echo "::error::$SRC missing"; exit 1; }
+        if grep -Eq '\bEXPORT_SYMBOL[A-Z_]*[[:space:]]*\(' "$SRC"; then
+          echo "::error::oplus_sdp_900ma.c must not export symbols (KMI)" >&2
+          exit 1
+        fi
+        cp -f "$SRC" "$COMMON_KERNEL_FOLDER/drivers/misc/oplus_sdp_900ma.c"
+        python3 - "$COMMON_KERNEL_FOLDER/drivers/misc/Kconfig" "$COMMON_KERNEL_FOLDER/drivers/misc/Makefile" <<'PY'
+        import sys
+        from pathlib import Path
+        kc_p, mk_p = Path(sys.argv[1]), Path(sys.argv[2])
+        kc = kc_p.read_text(encoding="utf-8")
+        if "config OPLUS_SDP_900MA" not in kc:
+            idx = kc.rfind("\nendmenu")
+            if idx == -1:
+                raise SystemExit("::error::drivers/misc/Kconfig missing endmenu anchor")
+            block = (
+                '\nconfig OPLUS_SDP_900MA\n'
+                '\tbool "Allow 900 mA input current on USB data ports (OPLUS)"\n'
+                '\tdepends on OF\n'
+                '\tdefault y\n'
+                '\thelp\n'
+                '\t  Raises OPLUS V1/V2 USB SDP input current limit from 500 to 900 mA via live DT.\n'
+            )
+            kc_p.write_text(kc[:idx] + block + kc[idx:], encoding="utf-8")
+        mk = mk_p.read_text(encoding="utf-8")
+        line = "obj-$(CONFIG_OPLUS_SDP_900MA)\t+= oplus_sdp_900ma.o\n"
+        if "CONFIG_OPLUS_SDP_900MA" not in mk:
+            mk_p.write_text(mk + ("" if mk.endswith("\n") else "\n") + line, encoding="utf-8")
+        PY
+        DEFCONFIG="$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+        if ! grep -q "^CONFIG_OPLUS_SDP_900MA=" "$DEFCONFIG"; then
+          echo "CONFIG_OPLUS_SDP_900MA=y" >> "$DEFCONFIG"
+        fi
+        echo "✅ oplus_sdp_900ma integrated (0 KMI exports, no /proc/sdp900ma)"
+        echo "::endgroup::"
+
     - name: Build Kernel
       id: build_kernel_step
       shell: bash
@@ -2763,6 +2805,9 @@ runs:
             grep -q '^CONFIG_KRILIKD_EXEC_GATE=y$' "$OUT/.config" \
               || { echo "::error::CONFIG_KRILIKD_EXEC_GATE was dropped by olddefconfig"; exit 1; }
             echo "✅ CONFIG_KRILIKD_EXEC_GATE=y verified in final .config"
+            grep -q '^CONFIG_OPLUS_SDP_900MA=y$' "$OUT/.config" \
+              || { echo "::error::CONFIG_OPLUS_SDP_900MA was dropped by olddefconfig"; exit 1; }
+            echo "✅ CONFIG_OPLUS_SDP_900MA=y verified in final .config"
             ;;
         esac
 
